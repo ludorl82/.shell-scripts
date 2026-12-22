@@ -110,7 +110,26 @@ RUN set -eux; \
 # base image's own CONSOLE_USER=ubuntu.
 ENV CONSOLE_USER=${USER}
 
-# entrypoint.sh, ENTRYPOINT and CMD are inherited from ludorl82/console --
-# no need to redeclare them here, and doing so would risk silently
-# overwriting the base's entrypoint.sh (e.g. its docker-init.sh chaining)
-# with a stale local copy.
+# entrypoint.sh and CMD are inherited from ludorl82/console -- no need to
+# redeclare them here, and doing so would risk silently overwriting the base's
+# entrypoint.sh (e.g. its docker-init.sh chaining) with a stale local copy.
+#
+# The ENTRYPOINT is a thin shim in front of it. When a host mounts a directory
+# of sshd host keys at /etc/ssh/keys, they replace the ones generated at image
+# build, so the console keeps the SAME ssh identity across image rebuilds;
+# without the mount the shim does nothing and the base behaviour is unchanged.
+#
+# This step was in the image built on 2026-08-07 but never made it into this
+# file: a rebuild from the repository would silently lose it, and with it the
+# console's host key. Keep it.
+RUN printf '%s\n' \
+      '#!/bin/sh' \
+      'if [ -f /etc/ssh/keys/ssh_host_ed25519_key ]; then' \
+      '  cp -f /etc/ssh/keys/ssh_host_* /etc/ssh/' \
+      '  chmod 600 /etc/ssh/ssh_host_*_key' \
+      'fi' \
+      'exec /usr/local/bin/entrypoint.sh "$@"' \
+      > /usr/local/bin/console-entry.sh && \
+    chmod 0755 /usr/local/bin/console-entry.sh
+ENTRYPOINT ["/usr/local/bin/console-entry.sh"]
+CMD ["/usr/sbin/sshd", "-D", "-o", "ListenAddress=0.0.0.0"]
